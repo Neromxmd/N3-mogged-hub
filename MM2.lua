@@ -889,74 +889,244 @@ end })
 -- TAB: OTHERS
 -- ════════════════════════════════════════════════════════════════════════════
 local OthersTab = Window:AddTab({ Name = "Others", Subtitle = "Extra functions", Icon = "grid" })
+local OthersTab = Window:AddTab({ Name = "Others", Subtitle = "Extra functions", Icon = "grid" })
 local OthersAim = OthersTab:AddSubTab("Aim")
-local aimCfg = { enabled = false, fov = 120, targetPart = "Head", key = Enum.UserInputType.MouseButton2, teamCheck = false }
+
+local aimCfg = {
+    enabled      = false,
+    fov          = 120,
+    targetPart   = "Head",
+    key          = Enum.UserInputType.MouseButton2,
+    teamCheck    = false,
+    smoothness   = 0.25,   -- 0 = мгновенно, 0.9 = очень плавно
+    stickyTime   = 0.35,   -- сколько секунд держим цель, чтобы не прыгала
+}
+
+-- ── FOV circle (Drawing) ──
 local aimFovCircle = nil
 if hasDrawing then
     local ok, c = pcall(function() return Drawing.new("Circle") end)
     if ok and c then
-        c.Thickness = 1.5; c.NumSides = 64; c.Radius = aimCfg.fov; c.Filled = false
-        c.Visible = false; c.Color = Color3.new(1,1,1); c.Transparency = 0.6
+        c.Thickness   = 1.5
+        c.NumSides    = 64
+        c.Radius      = aimCfg.fov
+        c.Filled      = false
+        c.Visible     = false
+        c.Color       = Color3.new(1, 1, 1)
+        c.Transparency = 0.6
         aimFovCircle = trackDrawing(c)
     end
 end
-OthersAim:AddSection("Aim Assist")
-OthersAim:AddToggle({ Name = "Aim Assist", Default = false, Flag = "others_aim_enabled",
-    Description = "Наводит камеру на ближайшего игрока при зажатой клавише",
-    Callback = function(v) aimCfg.enabled = v end })
-OthersAim:AddSlider({ Name = "FOV Radius", Min = 30, Max = 500, Default = 120, Suffix = "px", Flag = "others_aim_fov",
-    Callback = function(v) aimCfg.fov = v; if aimFovCircle then aimFovCircle.Radius = v end end })
-OthersAim:AddDropdown({ Name = "Target Part", Options = { "Head", "HumanoidRootPart", "UpperTorso" },
-    Default = "Head", Flag = "others_aim_part",
-    Callback = function(v) aimCfg.targetPart = v end })
-OthersAim:AddDropdown({ Name = "Aim Key", Options = { "Right Mouse", "Left Mouse", "E", "Q", "Shift" },
-    Default = "Right Mouse", Flag = "others_aim_key",
-    Callback = function(v)
-        if v == "Right Mouse" then aimCfg.key = Enum.UserInputType.MouseButton2
-        elseif v == "Left Mouse" then aimCfg.key = Enum.UserInputType.MouseButton1
-        elseif v == "E" then aimCfg.key = Enum.KeyCode.E
-        elseif v == "Q" then aimCfg.key = Enum.KeyCode.Q
-        elseif v == "Shift" then aimCfg.key = Enum.KeyCode.LeftShift
-        end
-    end })
-OthersAim:AddToggle({ Name = "Team Check", Default = false, Flag = "others_aim_teamcheck",
-    Description = "Игнорировать игроков из своей команды",
-    Callback = function(v) aimCfg.teamCheck = v end })
 
+OthersAim:AddSection("Aim Assist")
+
+OthersAim:AddToggle({
+    Name = "Aim Assist",
+    Default = false,
+    Flag = "others_aim_enabled",
+    Description = "Плавно наводит камеру на ближайшего игрока при зажатой клавише",
+    Callback = function(v) aimCfg.enabled = v end,
+})
+
+OthersAim:AddSlider({
+    Name = "FOV Radius",
+    Min = 30, Max = 500, Default = 120, Suffix = "px",
+    Flag = "others_aim_fov",
+    Callback = function(v)
+        aimCfg.fov = v
+        if aimFovCircle then aimFovCircle.Radius = v end
+    end,
+})
+
+OthersAim:AddSlider({
+    Name = "Smoothness",
+    Min = 0, Max = 95, Default = 25, Suffix = "%",
+    Flag = "others_aim_smooth",
+    Description = "0% = мгновенно, 95% = очень плавно",
+    Callback = function(v) aimCfg.smoothness = math.clamp(v / 100, 0, 0.95) end,
+})
+
+OthersAim:AddSlider({
+    Name = "Sticky Time",
+    Min = 0, Max = 100, Default = 35, Suffix = "%",
+    Flag = "others_aim_sticky",
+    Description = "Сколько держать цель, чтобы она не прыгала между игроками",
+    Callback = function(v) aimCfg.stickyTime = math.clamp(v / 100, 0, 1.0) end,
+})
+
+OthersAim:AddDropdown({
+    Name = "Target Part",
+    Options = { "Head", "HumanoidRootPart", "UpperTorso" },
+    Default = "Head",
+    Flag = "others_aim_part",
+    Callback = function(v) aimCfg.targetPart = v end,
+})
+
+OthersAim:AddDropdown({
+    Name = "Aim Key",
+    Options = { "Right Mouse", "Left Mouse", "E", "Q", "Shift" },
+    Default = "Right Mouse",
+    Flag = "others_aim_key",
+    Callback = function(v)
+        if     v == "Right Mouse" then aimCfg.key = Enum.UserInputType.MouseButton2
+        elseif v == "Left Mouse"  then aimCfg.key = Enum.UserInputType.MouseButton1
+        elseif v == "E"           then aimCfg.key = Enum.KeyCode.E
+        elseif v == "Q"           then aimCfg.key = Enum.KeyCode.Q
+        elseif v == "Shift"       then aimCfg.key = Enum.KeyCode.LeftShift
+        end
+    end,
+})
+
+OthersAim:AddToggle({
+    Name = "Team Check",
+    Default = false,
+    Flag = "others_aim_teamcheck",
+    Description = "Игнорировать игроков из своей команды",
+    Callback = function(v) aimCfg.teamCheck = v end,
+})
+
+-- ── Проверка зажатия клавиши ──
 local function isAimKeyDown(key)
     if typeof(key) == "EnumItem" then
-        if key.EnumType == Enum.UserInputType then return UserInputService:IsMouseButtonPressed(key)
-        elseif key.EnumType == Enum.KeyCode then return UserInputService:IsKeyDown(key) end
+        if key.EnumType == Enum.UserInputType then
+            return UserInputService:IsMouseButtonPressed(key)
+        elseif key.EnumType == Enum.KeyCode then
+            return UserInputService:IsKeyDown(key)
+        end
     end
     return false
 end
 
-track(RunService.RenderStepped:Connect(function()
-    if HUB.dead then return end
-    if aimFovCircle then
-        aimFovCircle.Visible = aimCfg.enabled
-        aimFovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+-- ── Sticky target ──
+local stickyTarget, stickyUntil = nil, 0
+
+-- ── Управление типом камеры ──
+local aimCamTypeSaved = nil
+local function setAimCamera(on)
+    if on then
+        if aimCamTypeSaved == nil then
+            aimCamTypeSaved = Camera.CameraType
+        end
+        if Camera.CameraType ~= Enum.CameraType.Scriptable then
+            Camera.CameraType = Enum.CameraType.Scriptable
+        end
+    else
+        if aimCamTypeSaved ~= nil then
+            Camera.CameraType = aimCamTypeSaved
+            aimCamTypeSaved = nil
+        end
+        stickyTarget = nil
+        stickyUntil = 0
     end
-    if not aimCfg.enabled or not isAimKeyDown(aimCfg.key) then return end
+end
+
+-- ── Основной цикл аима (BindToRenderStep после камеры) ──
+local AIM_BIND_NAME = "N3AimAssist"
+local aimBound = false
+
+local function aimStep()
+    if HUB.dead then return end
+
+    -- FOV circle position (центр экрана — реальная точка прицела при захвате мыши)
+    if aimFovCircle then
+        aimFovCircle.Visible  = aimCfg.enabled
+        aimFovCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    end
+
+    local active = aimCfg.enabled and isAimKeyDown(aimCfg.key)
+
+    if not active then
+        if aimCamTypeSaved ~= nil then setAimCamera(false) end
+        return
+    end
+
+    setAimCamera(true)
+
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
     local closest, bestDist = nil, aimCfg.fov
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character then
-            if not (aimCfg.teamCheck and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team) then
-                local part = plr.Character:FindFirstChild(aimCfg.targetPart) or plr.Character:FindFirstChild("Head")
-                local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-                if part and hum and hum.Health > 0 then
-                    local sp, on = Camera:WorldToViewportPoint(part.Position)
-                    if on and sp.Z > 0 then
-                        local d = (Vector2.new(sp.X, sp.Y) - UserInputService:GetMouseLocation()).Magnitude
-                        if d < bestDist then bestDist = d; closest = part end
+
+    -- Если есть sticky цель и она ещё жива — берём её
+    if stickyTarget and tick() < stickyUntil then
+        local hum = stickyTarget.Parent and stickyTarget.Parent:FindFirstChildOfClass("Humanoid")
+        if stickyTarget.Parent and hum and hum.Health > 0 then
+            closest = stickyTarget
+            bestDist = (Vector2.new(Camera:WorldToViewportPoint(stickyTarget.Position).X,
+                                    Camera:WorldToViewportPoint(stickyTarget.Position).Y) - center).Magnitude
+            -- если sticky цель вышла за FOV — сбрасываем
+            if bestDist > aimCfg.fov then
+                closest, bestDist = nil, aimCfg.fov
+            end
+        else
+            stickyTarget, stickyUntil = nil, 0
+        end
+    end
+
+    -- Если sticky не сработал — ищем новую цель
+    if not closest then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                if not (aimCfg.teamCheck and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team) then
+                    local part = plr.Character:FindFirstChild(aimCfg.targetPart)
+                        or plr.Character:FindFirstChild("Head")
+                    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+                    if part and hum and hum.Health > 0 then
+                        local sp, on = Camera:WorldToViewportPoint(part.Position)
+                        if on and sp.Z > 0 then
+                            local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                            if d < bestDist then
+                                bestDist = d
+                                closest = part
+                            end
+                        end
                     end
                 end
             end
         end
+        if closest then
+            stickyTarget = closest
+            stickyUntil  = tick() + aimCfg.stickyTime
+        end
     end
-    if closest then Camera.CFrame = CFrame.new(Camera.CFrame.Position, closest.Position) end
-end))
 
+    if closest then
+        local camPos    = Camera.CFrame.Position
+        local targetCF  = CFrame.new(camPos, closest.Position)
+        local alpha     = 1 - aimCfg.smoothness
+        -- Лёгкий dt-нормализованный lerp (не зависит от FPS)
+        Camera.CFrame = Camera.CFrame:Lerp(targetCF, alpha)
+    end
+end
+
+-- Регистрируем ПОСЛЕ обновления камеры игрой, чтобы не перебивалось
+local function enableAimBind()
+    if aimBound then return end
+    aimBound = true
+    RunService:BindToRenderStep(AIM_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, aimStep)
+end
+local function disableAimBind()
+    if not aimBound then return end
+    aimBound = false
+    pcall(function() RunService:UnbindFromRenderStep(AIM_BIND_NAME) end)
+end
+
+-- При выключении аима — отвязываем и возвращаем камеру
+Library:BindState("others_aim_enabled", function(v)
+    if v then
+        enableAimBind()
+    else
+        disableAimBind()
+        setAimCamera(false)
+        if aimFovCircle then aimFovCircle.Visible = false end
+    end
+end)
+
+-- Гарантированная очистка при выгрузке хаба
+track(RunService.RenderStepped:Connect(function()
+    if HUB.dead and aimBound then
+        disableAimBind()
+        setAimCamera(false)
+    end
+end))
 local OthersESP = OthersTab:AddSubTab("ESP")
 local simpleEspCfg = { enabled = false, color = Color3.new(1,1,1), textSize = 14 }
 local simpleEspList = {}
