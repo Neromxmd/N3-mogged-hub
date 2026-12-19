@@ -598,6 +598,7 @@ VisualSub:AddSlider({ Name = "Field of View", Min = 30, Max = 120, Default = mat
 -- ════════════════════════════════════════════════════════════════════════════
 local GameplaySub = MM2Tab:AddSubTab("Gameplay")
 GameplaySub:AddSection("Auto Farm Coins")
+
 local autoCollect       = false
 local autoFarmSpeed     = 20
 local autoFarmLimit     = 50
