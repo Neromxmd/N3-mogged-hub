@@ -889,7 +889,6 @@ end })
 -- TAB: OTHERS
 -- ════════════════════════════════════════════════════════════════════════════
 local OthersTab = Window:AddTab({ Name = "Others", Subtitle = "Extra functions", Icon = "grid" })
-local OthersTab = Window:AddTab({ Name = "Others", Subtitle = "Extra functions", Icon = "grid" })
 local OthersAim = OthersTab:AddSubTab("Aim")
 
 local aimCfg = {
