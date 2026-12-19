@@ -594,29 +594,95 @@ VisualSub:AddToggle({ Name = "Fullbright", Default = false, Flag = "fullbright",
 local defaultFOV = Camera.FieldOfView
 VisualSub:AddSlider({ Name = "Field of View", Min = 30, Max = 120, Default = math.floor(defaultFOV), Suffix = "°", Flag = "fov",
     Callback = function(v) Camera.FieldOfView = v end })
-
 -- ════════════════════════════════════════════════════════════════════════════
--- GAMEPLAY — AUTO FARM COINS
+-- GAMEPLAY — AUTO FARM COINS (новый)
 -- ════════════════════════════════════════════════════════════════════════════
 local GameplaySub = MM2Tab:AddSubTab("Gameplay")
 GameplaySub:AddSection("Auto Farm Coins")
 
 local autoCollect       = false
-local autoCollectSpeed  = 0
-local autoFarmSpeed     = 2
-local autoFarmMode      = "Nearest"
-local autoFarmLimit     = 40
-local autoFarmNoclip    = true
-local autoFarmReturn    = true
+local autoFarmSpeed     = 20          -- стады/сек
+local autoFarmLimit     = 50
 local autoFarmCollected = 0
-local lobbyCFrame       = nil
-local savedAutoRotate   = true
+local autoFarmTarget    = nil
+local autoFarmConn      = nil
+local autoFarmVelocity  = nil
+local autoFarmAttach    = nil
+local autoFarmNoclip    = true
+local autoFarmOffset    = 15          -- глубина под монетой (фиксированная)
+local autoFarmActive    = false
 
-local function cancelFarmTween()
-    if HUB._farmTween then
-        pcall(function() HUB._farmTween:Cancel() end)
-        HUB._farmTween = nil
+local farmStatus = GameplaySub:AddParagraph({ Title = "Status", Text = "Idle" })
+
+local function cancelFarm()
+    if autoFarmConn then autoFarmConn:Disconnect(); autoFarmConn = nil end
+    if autoFarmVelocity then pcall(function() autoFarmVelocity:Destroy() end); autoFarmVelocity = nil end
+    if autoFarmAttach then pcall(function() autoFarmAttach:Destroy() end); autoFarmAttach = nil end
+    autoFarmTarget = nil
+    autoFarmActive = false
+end
+
+local function getSpawnLocation()
+    local sp = Workspace:FindFirstChild("SpawnLocation")
+    if sp and sp:IsA("BasePart") then return sp end
+    return nil
+end
+
+local function findNearestCoin(hrp)
+    local best, bestDist = nil, math.huge
+    local myPos = hrp.Position
+    for _, v in ipairs(Workspace:GetDescendants()) do
+        if v:IsA("BasePart") and v.Transparency < 1 and v.Parent
+           and (v.Name == "Coin" or v.Name:lower():find("coin")) then
+            local d = (v.Position - myPos).Magnitude
+            if d < bestDist then best, bestDist = v, d end
+        end
     end
+    return best, bestDist
+end
+
+local function ensureVelocity(hrp)
+    if autoFarmVelocity and autoFarmVelocity.Parent then return autoFarmVelocity end
+    local ok, lv = pcall(function()
+        local att = Instance.new("Attachment")
+        att.Name = "N3FarmAttachment"
+        att.Parent = hrp
+        local v = Instance.new("LinearVelocity")
+        v.Name = "N3FarmVelocity"
+        v.Attachment0 = att
+        v.MaxForce = math.huge
+        v.VectorVelocity = Vector3.zero
+        v.Parent = hrp
+        return v, att
+    end)
+    if ok and lv then
+        autoFarmVelocity = lv
+        autoFarmAttach = hrp:FindFirstChild("N3FarmAttachment")
+        return lv
+    end
+    local bv = Instance.new("BodyVelocity")
+    bv.Name = "N3FarmVelocity"
+    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    bv.Velocity = Vector3.zero
+    bv.Parent = hrp
+    autoFarmVelocity = bv
+    return bv
+end
+
+local function setVelocity(vel)
+    if not autoFarmVelocity then return end
+    if autoFarmVelocity:IsA("LinearVelocity") then
+        autoFarmVelocity.VectorVelocity = vel
+    else
+        autoFarmVelocity.Velocity = vel
+    end
+end
+
+local function stopFarmAndNotify(msg)
+    autoCollect = false
+    cancelFarm()
+    Notify("Auto Farm", msg or "Остановлен", "Error", 4)
+    if farmStatus then farmStatus:Set("Idle") end
 end
 
 GameplaySub:AddToggle({ Name = "Auto Collect Coins", Default = false, Flag = "auto_collect",
@@ -625,121 +691,25 @@ GameplaySub:AddToggle({ Name = "Auto Collect Coins", Default = false, Flag = "au
         if v then
             local hrp = GetHRP()
             local hum = GetHumanoid()
-            if hrp then lobbyCFrame = hrp.CFrame end
-            if hum then
-                savedAutoRotate = hum.AutoRotate
-                hum.AutoRotate = false
-                hum.PlatformStand = false
+            if not hrp or not hum then
+                stopFarmAndNotify("Нет персонажа")
+                return
             end
+            if not getSpawnLocation() then
+                stopFarmAndNotify("SpawnLocation не найден")
+                return
+            end
+            hum.AutoRotate = false
+            hum.PlatformStand = true
             autoFarmCollected = 0
-        else
-            cancelFarmTween()
-            local hum = GetHumanoid()
-            if hum then
-                hum.AutoRotate = savedAutoRotate
-                hum.PlatformStand = false
-            end
-        end
-        Notify("Gameplay", v and "Auto Coins ON" or "Auto Coins OFF", v and "Success" or "Error")
-    end })
+            autoFarmActive = true
+            ensureVelocity(hrp)
 
-GameplaySub:AddSlider({ Name = "Collect Pause", Min = 0, Max = 2, Default = 0, Suffix = "s", Flag = "auto_collect_speed",
-    Callback = function(v) autoCollectSpeed = v end })
-
-GameplaySub:AddSlider({ Name = "Fly Speed", Min = 0.5, Max = 5, Default = 2, Suffix = " (ниже = быстрее)", Flag = "auto_farm_speed",
-    Callback = function(v) autoFarmSpeed = v end })
-
-GameplaySub:AddDropdown({ Name = "Farm Mode", Options = { "Nearest", "Nearest + XP", "Randomize" },
-    Default = "Nearest", Flag = "auto_farm_mode",
-    Callback = function(v) autoFarmMode = v end })
-
-GameplaySub:AddSlider({ Name = "Coin Limit", Min = 5, Max = 50, Default = 40, Flag = "auto_farm_limit",
-    Callback = function(v) autoFarmLimit = v end })
-
-GameplaySub:AddToggle({ Name = "Auto Noclip", Default = true, Flag = "auto_farm_noclip",
-    Callback = function(v) autoFarmNoclip = v end })
-
-GameplaySub:AddToggle({ Name = "Return to Lobby", Default = true, Flag = "auto_farm_return",
-    Callback = function(v) autoFarmReturn = v end })
-
-local farmStatus = GameplaySub:AddParagraph({ Title = "Status", Text = "Idle" })
-
--- ── Кеш монет ──
-local coinCache = {}
-local coinCacheTime = 0
-local COIN_CACHE_TTL = 0.8
-
-local function refreshCoinCache()
-    local newCache = {}
-    for _, v in ipairs(Workspace:GetDescendants()) do
-        if v:IsA("BasePart") and v.Transparency < 1 and v.Parent
-           and (v.Name == "Coin" or v.Name:lower():find("coin")) then
-            table.insert(newCache, v)
-        end
-    end
-    coinCache = newCache
-    coinCacheTime = tick()
-end
-
-local function pickCoin(hrp)
-    if not hrp or #coinCache == 0 then return nil, nil end
-    local myPos = hrp.Position
-
-    if autoFarmMode == "Randomize" then
-        for _ = 1, 10 do
-            local c = coinCache[math.random(1, #coinCache)]
-            if c and c.Parent then return c, (c.Position - myPos).Magnitude end
-        end
-        return nil, nil
-    end
-
-    if autoFarmMode == "Nearest + XP" then
-        local best, bestDist, bestXp = nil, math.huge, -math.huge
-        for _, v in ipairs(coinCache) do
-            if v and v.Parent then
-                local d = (v.Position - myPos).Magnitude
-                local xp = 0
-                pcall(function()
-                    local x = v:GetAttribute("XP") or v:GetAttribute("Xp") or v:GetAttribute("Value")
-                    if typeof(x) == "number" then xp = x end
-                end)
-                if d < 60 and xp > bestXp then best, bestDist, bestXp = v, d, xp end
-            end
-        end
-        if best then return best, bestDist end
-    end
-
-    local best, bestDist = nil, math.huge
-    for _, v in ipairs(coinCache) do
-        if v and v.Parent then
-            local d = (v.Position - myPos).Magnitude
-            if d < bestDist then best, bestDist = v, d end
-        end
-    end
-    return best, bestDist
-end
-
--- Плавный полёт ровно на позицию цели
-local function flyTo(targetCF, duration)
-    cancelFarmTween()
-    local hrp = GetHRP()
-    if not hrp then return end
-    local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCF })
-    HUB._farmTween = tw
-    tw:Play()
-    tw.Completed:Wait()
-    if HUB._farmTween == tw then HUB._farmTween = nil end
-end
-
-task.spawn(function()
-    refreshCoinCache()
-    while not HUB.dead do
-        if autoCollect then
-            local hrp = GetHRP()
-            local hum = GetHumanoid()
-            if hrp and hum and hum.Health > 0 then
-                hum.AutoRotate = false
-                hum.PlatformStand = false
+            autoFarmConn = RunService.Heartbeat:Connect(function(dt)
+                if not autoCollect then return end
+                local hrp2 = GetHRP()
+                local hum2 = GetHumanoid()
+                if not hrp2 or not hum2 or hum2.Health <= 0 then return end
 
                 if autoFarmNoclip then
                     local char = GetCharacter()
@@ -750,55 +720,108 @@ task.spawn(function()
                     end
                 end
 
-                if tick() - coinCacheTime > COIN_CACHE_TTL then
-                    refreshCoinCache()
+                -- Горизонтально, "на спине"
+                local currentCF = hrp2.CFrame
+                hrp2.CFrame = CFrame.new(currentCF.Position) * CFrame.Angles(math.rad(90), 0, 0)
+
+                -- Если цель исчезла — ищем новую
+                if autoFarmTarget and (not autoFarmTarget.Parent or autoFarmTarget.Transparency >= 1) then
+                    autoFarmTarget = nil
+                end
+                if not autoFarmTarget then
+                    local coin = findNearestCoin(hrp2)
+                    if coin then autoFarmTarget = coin end
                 end
 
-                if autoFarmReturn and autoFarmCollected >= autoFarmLimit and lobbyCFrame then
-                    local target = lobbyCFrame.Position
-                    local d = (target - hrp.Position).Magnitude
-                    if d > 3 then
-                        local dur = math.clamp(d / 100, 0.22, 3) * autoFarmSpeed
-                        flyTo(lobbyCFrame, dur)
-                    end
-                    autoFarmCollected = 0
-                    task.wait(1)
+                if not autoFarmTarget then
+                    setVelocity(Vector3.zero)
+                    farmStatus:Set("No coins — searching...")
+                    return
                 end
 
-                local coin, dist = pickCoin(hrp)
-                if coin then
-                    local ok, curDist = pcall(function() return (coin.Position - hrp.Position).Magnitude end)
-                    if ok and curDist and curDist < 12 then
-                        if firetouchinterest then
-                            pcall(function()
-                                firetouchinterest(hrp, coin, 0)
-                                firetouchinterest(hrp, coin, 1)
-                            end)
-                        end
-                        autoFarmCollected = autoFarmCollected + 1
-                        if autoCollectSpeed > 0 then task.wait(autoCollectSpeed) end
+                local coinPos = autoFarmTarget.Position
+                local targetPos = Vector3.new(coinPos.X, coinPos.Y - autoFarmOffset, coinPos.Z)
+                local delta = targetPos - hrp2.Position
+                local xzDist = Vector3.new(delta.X, 0, delta.Z).Magnitude
+                local yDist = math.abs(delta.Y)
+
+                if xzDist < 3 and yDist < 3 then
+                    if firetouchinterest then
+                        pcall(function()
+                            firetouchinterest(hrp2, autoFarmTarget, 0)
+                            firetouchinterest(hrp2, autoFarmTarget, 1)
+                        end)
                     else
-                        local duration = math.clamp((curDist or 100) / 100, 0.22, 0.9) * autoFarmSpeed
-                        flyTo(CFrame.new(coin.Position), duration)
-                        if autoCollectSpeed > 0 then task.wait(autoCollectSpeed) end
+                        hrp2.CFrame = CFrame.new(autoFarmTarget.Position) * CFrame.Angles(math.rad(90), 0, 0)
                     end
-                    farmStatus:Set(string.format("[%s] Coins: %d/%d", autoFarmMode, autoFarmCollected, autoFarmLimit))
+                    task.delay(0.1, function()
+                        if autoFarmTarget and (not autoFarmTarget.Parent or autoFarmTarget.Transparency >= 1) then
+                            autoFarmCollected = autoFarmCollected + 1
+                            autoFarmTarget = nil
+                        end
+                    end)
+                    setVelocity(Vector3.zero)
                 else
-                    farmStatus:Set(string.format("[%s] No coins. %d/%d", autoFarmMode, autoFarmCollected, autoFarmLimit))
-                    task.wait(0.3)
+                    local dir = delta.Unit
+                    setVelocity(dir * autoFarmSpeed)
                 end
-            else
-                task.wait(0.5)
-            end
+
+                if autoFarmCollected >= autoFarmLimit then
+                    local sp = getSpawnLocation()
+                    if not sp then
+                        stopFarmAndNotify("SpawnLocation не найден")
+                        return
+                    end
+                    local spawnPos = sp.Position
+                    local toSpawn = spawnPos - hrp2.Position
+                    local distSpawn = toSpawn.Magnitude
+                    if distSpawn > 3 then
+                        setVelocity(toSpawn.Unit * autoFarmSpeed)
+                    else
+                        setVelocity(Vector3.zero)
+                        autoFarmCollected = 0
+                    end
+                end
+
+                farmStatus:Set(string.format("Coins: %d/%d", autoFarmCollected, autoFarmLimit))
+            end)
         else
-            cancelFarmTween()
-            farmStatus:Set("Idle")
-            task.wait(0.5)
+            cancelFarm()
+            local hum = GetHumanoid()
+            if hum then
+                hum.AutoRotate = true
+                hum.PlatformStand = false
+            end
+            if farmStatus then farmStatus:Set("Idle") end
         end
-    end
-end)
+        Notify("Gameplay", v and "Auto Coins ON" or "Auto Coins OFF", v and "Success" or "Error")
+    end })
+
+GameplaySub:AddSlider({ Name = "Speed", Min = 10, Max = 40, Default = 20, Suffix = " st/s", Flag = "auto_farm_speed",
+    Callback = function(v) autoFarmSpeed = v end })
+
+do
+    local warnLbl = Instance.new("TextLabel")
+    warnLbl.Text = "⚠ Скорость выше 22 может привести к кику античитом"
+    warnLbl.Font = Enum.Font.Gotham
+    warnLbl.TextSize = 10
+    warnLbl.TextColor3 = Color3.fromRGB(220, 70, 70)
+    warnLbl.BackgroundTransparency = 1
+    warnLbl.TextXAlignment = Enum.TextXAlignment.Left
+    warnLbl.TextWrapped = true
+    warnLbl.Size = UDim2.new(1, 0, 0, 14)
+    warnLbl.Parent = GameplaySub._card
+    warnLbl.LayoutOrder = #GameplaySub._card:GetChildren()
+end
+
+GameplaySub:AddSlider({ Name = "Coin Limit", Min = 5, Max = 100, Default = 50, Flag = "auto_farm_limit",
+    Callback = function(v) autoFarmLimit = v end })
+
+GameplaySub:AddToggle({ Name = "Auto Noclip", Default = true, Flag = "auto_farm_noclip",
+    Callback = function(v) autoFarmNoclip = v end })
 
 -- ── HITBOX EXPANDER ──
+
 GameplaySub:AddSection("Hitbox Expander")
 local hitboxEnabled, hitboxSize = false, 4
 local hitboxConn
